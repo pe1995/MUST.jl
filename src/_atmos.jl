@@ -874,14 +874,16 @@ Returns
 nothing
 
 """
-function plane_statistic(stat::F, b::Box, q::Symbol; filter_out=:extrapolated) where {F<:Function}
+function plane_statistic(stat::F, b::Box, q::Symbol; filter_out=:extrapolated, column_mask=nothing) where {F<:Function}
     av = zeros(typeof(b.z[1,1,1]), size(b.z,3))
+    A = b[q]
+    flagged = (!isnothing(filter_out)) && (filter_out in keys(b.data)) ? b[filter_out] : nothing
     for i in 1:size(b.z,3)
-        av[i] = if (!isnothing(filter_out)) && (filter_out in keys(b.data))
-            mask = .!view(b[filter_out], :, :, i)
-            (!any(mask)) ? NaN : stat(view(b[q], :, :, i)[mask])
+        av[i] = if isnothing(flagged) && isnothing(column_mask)
+            stat(view(A, :, :, i))
         else
-            stat(view(b[q], :, :, i))
+            mask = isnothing(flagged) ? column_mask : isnothing(column_mask) ? .!view(flagged, :, :, i) : .!view(flagged, :, :, i) .& column_mask
+            (!any(mask)) ? NaN : stat(view(A, :, :, i)[mask])
         end
     end
     av
@@ -2070,9 +2072,12 @@ end
     profile(f, model, [x=:z, y=:T])
 
 Compute the 1D profile from the 3D Box object.
-The `f` can be any funtion that is applied plane-wise to the data.
+`f` is applied plane-wise to the values of `y` (after removing the cells flagged in `filter_out` and those outside
+`column_mask`), so it sets the kind of average, e.g. `mean`, `median`, or `v -> mean(v .^ 4)^(1/4)` for a T⁴ average.
 `log10` or `log` can be specified in the variable name to automatically
 return log quantities for convenience when plotting.
+`column_mask` (a Bool matrix over x, y) restricts the statistic to those columns;
+cells flagged in `filter_out` (default `:extrapolated`) are always left out.
 """
 profile(f, model, x=:z, y=:T; kwargs...) = begin
 	xs, logx = is_log(x)
