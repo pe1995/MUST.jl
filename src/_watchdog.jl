@@ -598,7 +598,20 @@ defaultWatchDog(name; folder=@in_dispatch("data/"), converter=(;), additional_fu
 
 updatesnaps!(w::DISPATCHWatchDog) = begin
     w.snapshots = sort(list_of_snapshots(w.folder))
-    w.snapshotsCompleted = snapshotnumber.(availableSnaps(w))
+    files = availableSnaps(w)
+    snaps = snapshotnumber.(files)
+    w.snapshotsCompleted = snaps[.!rewritten.(Ref(w), snaps, files)]
+end
+
+"""
+    rewritten(w, snap, monitoring_file)
+
+True if DISPATCH wrote snapshot `snap` again after it was monitored (a restart
+from an earlier snapshot), so the monitoring and box are stale.
+"""
+rewritten(w::DISPATCHWatchDog, snap, file) = begin
+    nml = joinpath(w.folder, @sprintf("%05d", snap), "snapshot.nml")
+    isfile(nml) && mtime(nml) > mtime(file)
 end
 
 """

@@ -19,7 +19,7 @@
 &sc_rt_params         nt=5 n_warmup=6 
                       rt_grace=0.1 n_mu=2
                       verbose=0 n_phi=4 on=t /
-&restart_params       /
+&restart_params       auto=t auto_margin=5 /
 &io_params            guard_zones=t end_time=360 do_trace=f out_time=1.0 verbose=0 
                       do_output=t /
 &aux_params           verbose=0 /
