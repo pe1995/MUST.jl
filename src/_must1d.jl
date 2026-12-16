@@ -373,6 +373,9 @@ function _averagebox_parameters(header)
     isnothing(teff) || (p.teff = teff)
     isnothing(logg) || (p.logg = logg)
     isnothing(time) || (p.time = time)
+    for m in eachmatch(r"\[(\w+)/(Fe|H)\] = ([-+0-9.eE]+)", header)
+        p.composition[Symbol("[$(m[1])/$(m[2])]")] = parse(Float64, m[3])
+    end
 
     p
 end

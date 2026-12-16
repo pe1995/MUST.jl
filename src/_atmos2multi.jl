@@ -154,6 +154,22 @@ save_average_m3d(b::Box, scale, f_new; recompute_ne_func=nothing, kwargs...) = b
     save_text_m3d(f_new, z, ρ, T; vmic=vmic, pe=pe, kwargs...)
 end
 
+"""
+    save_text_m3d(b::Box, f_new; scale=:z, header=nothing)
+
+OpenMULTI3D text model of a 1D box, e.g. an `averageBox`. OpenMULTI3D reads a depth
+column that spans less than 1e4 as log τ500, so an average on τ500 (`scale=:τ500`) is
+written on log τ500 and all others (`:z`, `:τ_ross`) on their heights [cm].
+"""
+function save_text_m3d(b::Box, f_new; scale=:z, header=nothing)
+    v(k) = Float64.(b[k][1, 1, :])
+    T = v(:T)
+    depth = scale === :τ500 ? log10.(v(:τ500)) : Float64.(b.z[1, 1, :])
+    pe = haskey(b.data, :Ne) ? v(:Ne) .* KBoltzmann .* T : zeros(length(T))
+    vmic = haskey(b.data, :vmic) ? v(:vmic) : zeros(length(T))
+    save_text_m3d(f_new, depth, v(:d), T; header=header, vmic=vmic, pe=pe)
+end
+
 save_tau500_average_m3d(b::Box, f_new; kwargs...) = save_average_m3d(b, :log10τ500, f_new; kwargs...)
 save_tauross_average_m3d(b::Box, f_new; kwargs...) = save_average_m3d(b, :log10τ_ross, f_new; kwargs...)
 save_geo_average_m3d(b::Box, f_new; kwargs...) = save_average_m3d(b, :z, f_new; kwargs...)
