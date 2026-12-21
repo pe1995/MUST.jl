@@ -10,7 +10,8 @@ the ray directions `μ` (n_rays × 3) with their integration `weights`, and in `
 the horizontally averaged `:intensity` and `:continuum_intensity` (λ × n_rays), the
 `:flux` and `:continuum_flux`, for NLTE runs also `:intensity_lte` and `:flux_lte`,
 and optionally the `:resolved_intensity` and `:resolved_continuum`
-(λ × nx × ny × n_rays) on the columns `:resolved_x` and `:resolved_y`.
+(λ × nx × ny × n_rays) on the columns `:resolved_x` and `:resolved_y`. Spectra stored
+with `flux_only` (meta `:flux_only`) hold only the fluxes.
 `composition` holds `[Fe/H]`, `[alpha/Fe]` and `[X/Fe]`, `meta` e.g. `:nlte`,
 `:atom`, `:snapshot`, `:teff`, `:logg`.
 
@@ -62,12 +63,20 @@ The distinct μ of the rays, from the disk center outwards.
 μ_z(s::Spectrum) = sort(unique(s.μ[:, 3]), rev=true)
 
 """
+    has_intensity(s::Spectrum)
+
+Whether `s` holds intensities, i.e. was not stored with `flux_only`.
+"""
+has_intensity(s::Spectrum) = haskey(s, :intensity)
+
+"""
     intensity(s::Spectrum, μ; norm=true, lte=false)
 
 Wavelength and intensity averaged over the rays with that μ, normalized by the
 continuum intensity with `norm`.
 """
 intensity(s::Spectrum, μ; norm=true, lte=false) = begin
+    has_intensity(s) || error("Spectrum $(s.name) holds only the flux (flux_only).")
     m = s.μ[:, 3] .≈ μ
     i = vec(mean(s[lte ? :intensity_lte : :intensity][:, m], dims=2))
     (s.λ, norm ? i ./ vec(mean(s[:continuum_intensity][:, m], dims=2)) : i)
@@ -84,12 +93,12 @@ end
 _horizontal_mean(I) = reshape(mean(I, dims=(2, 3)), size(I, 1), size(I, 4))
 
 """
-    Spectrum(run::TUMULTRun, name; composition=Dict(), meta=Dict(), resolved=false)
+    Spectrum(run::TUMULTRun, name; composition=Dict(), meta=Dict(), resolved=false, flux_only=false)
 
 The spectrum of an OpenMULTI3D run. Runs with resolved intensities (3D) are averaged
-horizontally, and keep them with `resolved`.
+horizontally, and keep them with `resolved`. With `flux_only` only the fluxes are kept.
 """
-function Spectrum(run::TUMULTRun, name; composition=Dict(), meta=Dict(), resolved=false)
+function Spectrum(run::TUMULTRun, name; composition=Dict(), meta=Dict(), resolved=false, flux_only=false)
     r = run.run
     w = pyconvert(Vector{Float64}, r.wts)
     data = Dict{Symbol, Any}()
@@ -97,7 +106,7 @@ function Spectrum(run::TUMULTRun, name; composition=Dict(), meta=Dict(), resolve
         I, C = pyconvert(Array, r.i3), pyconvert(Array, r.c3)
         data[:intensity], data[:continuum_intensity] = _horizontal_mean(I), _horizontal_mean(C)
         pyhasattr(r, "i3_lte") && (data[:intensity_lte] = _horizontal_mean(pyconvert(Array, r.i3_lte)))
-        if resolved
+        if resolved && !flux_only
             data[:resolved_intensity], data[:resolved_continuum] = I, C
             data[:resolved_x], data[:resolved_y] = _columns(run_folder(run))
         end
@@ -111,6 +120,8 @@ function Spectrum(run::TUMULTRun, name; composition=Dict(), meta=Dict(), resolve
 
     m = Dict{Symbol, Any}(Symbol(k) => v for (k, v) in meta)
     m[:nlte] = haskey(data, :intensity_lte)
+    m[:flux_only] = flux_only
+    flux_only && foreach(k -> delete!(data, k), (:intensity, :continuum_intensity, :intensity_lte))
     Spectrum(
         replace(String(name), "/" => "-"),
         pyconvert(Vector{Float64}, r.lam), pyconvert(Matrix{Float64}, r.vec), w,
@@ -146,6 +157,23 @@ function save(s::Spectrum, path::String)
         end
     end
     path
+end
+
+"""
+    delete_spectra(path; names=nothing)
+
+Remove the spectra `names` (all if `nothing`) from the group `spectra` of the HDF5 file `path`.
+Returns how many were removed.
+"""
+function delete_spectra(path::String; names=nothing)
+    HDF5.h5open(path, "r+") do fid
+        haskey(fid, "spectra") || return 0
+        g = fid["spectra"]
+        drop = isnothing(names) ? collect(keys(g)) : [String(n) for n in names if haskey(g, String(n))]
+        foreach(n -> HDF5.delete_object(g, n), drop)
+        isempty(keys(g)) && HDF5.delete_object(fid, "spectra")
+        length(drop)
+    end
 end
 
 """
@@ -254,13 +282,13 @@ end
 """
     save_text(s::Spectrum, path; norm=false, lte=false, info=String[])
 
-Write the flux and the intensity of each μ as columns of a text file, with the
+Write the flux and the intensity of each μ (if stored) as columns of a text file, with the
 lines of `info`, the composition and Teff/logg (if known) in the header.
 """
 function save_text(s::Spectrum, path; norm=false, lte=false, info=String[])
-    μs = μ_z(s)
+    μs = has_intensity(s) ? μ_z(s) : Float64[]
     open(path, "w") do f
-        println(f, norm ? "# Spectrum: Normalized Flux & Intensity" : "# Spectrum: Flux & Intensity")
+        println(f, "# Spectrum: $(norm ? "Normalized " : "")Flux" * (isempty(μs) ? "" : " & Intensity"))
         for l in info
             println(f, "# ", l)
         end
@@ -270,7 +298,7 @@ function save_text(s::Spectrum, path; norm=false, lte=false, info=String[])
         println(f, get(s.meta, :nlte, false) && !lte ? "# NLTE atom: $(get(s.meta, :atom, ""))" : "# LTE")
         println(f, "# Column 1: Wavelength [Å]")
         println(f, "# Column 2: $(norm ? "Normalized Flux" : "Flux [erg/s/cm^2/Å]")")
-        println(f, "# Columns 3-$(length(μs) + 2): $(norm ? "Normalized intensity" : "Intensity [erg/s/cm^2/Å/sr]")")
+        isempty(μs) || println(f, "# Columns 3-$(length(μs) + 2): $(norm ? "Normalized intensity" : "Intensity [erg/s/cm^2/Å/sr]")")
         println(f, "# lambda flux" * join([" mu=$(round(m, digits=4))" for m in μs]))
         F = last(flux(s; norm=norm, lte=lte))
         I = [last(intensity(s, m; norm=norm, lte=lte)) for m in μs]

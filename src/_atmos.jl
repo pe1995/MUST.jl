@@ -1024,7 +1024,7 @@ function delete(to_delete; folder=nothing, name=nothing, mode="r+")
     for q in keys(fid)
         sq = String(q)
         if occursin(to_delete, sq)
-            delete_object(fid, k)
+            delete_object(fid, sq)
         end
     end
     close(fid)

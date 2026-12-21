@@ -296,8 +296,9 @@ function save_must1d(b::Box, f_new;
     open(f_new, "w") do f
         _write_must1d_header(f, b, columns, header, information, snapshot, feh, alpha, composition, abund)
 
-        for c in columns
-            Printf.format(f, Printf.Format("%$(_must1d_field_width(c))s"), c.name)
+        write(f, "#")
+        for (j, c) in enumerate(columns)
+            Printf.format(f, Printf.Format("%$(_must1d_field_width(c) - (j == 1))s"), c.name)
         end
         write(f, "\n")
 
@@ -328,7 +329,8 @@ save_must1d_all(b::Box, path; boxes=(b, b, b), suffixes=averagebox_suffixes, kwa
     read_must1d(path)
 
 Read a MUST 1D model file. Returns the columns as a `Dict{String,Vector{Float64}}`
-and the commented header.
+and the commented header. The column names are the last header line before the data
+(files written before Dec 2026: the first line without `#`).
 """
 function read_must1d(path)
     header = String[]
@@ -341,9 +343,10 @@ function read_must1d(path)
             isempty(sl) && continue
             if startswith(sl, "#")
                 push!(header, l)
-            elseif isempty(names)
+            elseif isempty(names) && isnothing(tryparse(Float64, first(split(sl))))
                 names = String.(split(sl))
             else
+                isempty(names) && !isempty(header) && (names = String.(split(lstrip(last(header), '#'))))
                 push!(rows, parse.(Float64, split(sl)))
             end
         end
