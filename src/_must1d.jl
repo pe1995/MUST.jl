@@ -198,7 +198,7 @@ end
 _must1d_snapshot_list(snapshot) = (snapshot isa Union{AbstractArray,AbstractRange,Tuple}) ?
     sort(collect(snapshot)) : nothing
 
-function _write_must1d_header(f, b::Box, columns, header, information, snapshot, feh, alpha, composition, abund)
+function _write_must1d_header(f, b::Box, columns, header, information, snapshot, feh, alpha, composition, abund, scale=nothing)
     p = b.parameter
     version = try string(pkgversion(@__MODULE__)) catch; "unknown" end
 
@@ -209,6 +209,7 @@ function _write_must1d_header(f, b::Box, columns, header, information, snapshot,
     p.teff > 0    && push!(info, "$(m)Teff [K] = $(round(p.teff, digits=2))")
     p.logg > -90  && push!(info, "log(g) = $(round(p.logg, digits=3))")
     p.time > -90  && push!(info, "$(m)time [s] = $(p.time)")
+    isnothing(scale) || push!(info, "scale = $(scale)")
     if !isnothing(snaplist)
         push!(info, "snapshots = sn$(first(snaplist)) - sn$(last(snaplist)) ($(length(snaplist)) averaged)")
     elseif !isnothing(snapshot)
@@ -263,11 +264,12 @@ taken at constant height scale of `b`, which follows from the cube you pass
 - `feh`, `alpha`      : [Fe/H] and [alpha/Fe], for the header
 - `composition`       : [X/Fe] of individual elements, `Dict` or `"Mn_-0.1,Co_0.1"`
 - `snapshot`          : snapshot number, for the header
+- `scale`             : what the averages were taken over ("z", "tauross" or "tau500"), for the header
 """
 function save_must1d(b::Box, f_new;
         only_default=true, header=nothing, information=nothing,
         recompute_ne_func=nothing, vmic=nothing, snapshot=nothing,
-        feh=nothing, alpha=nothing, composition=nothing, abund=nothing)
+        feh=nothing, alpha=nothing, composition=nothing, abund=nothing, scale=nothing)
     columns = must1d_columns(b, only_default=only_default)
 
     data = Dict{String,Vector{Float64}}()
@@ -294,7 +296,7 @@ function save_must1d(b::Box, f_new;
     end
 
     open(f_new, "w") do f
-        _write_must1d_header(f, b, columns, header, information, snapshot, feh, alpha, composition, abund)
+        _write_must1d_header(f, b, columns, header, information, snapshot, feh, alpha, composition, abund, scale)
 
         for c in columns
             Printf.format(f, Printf.Format("%$(_must1d_field_width(c))s"), c.name)
@@ -320,7 +322,7 @@ Write `\$(path)_z.txt`, `\$(path)_tauross.txt` and `\$(path)_tau500.txt`.
 normally `box_sn*`, `box_tau_sn*`, `box_tau500_sn*`.
 """
 save_must1d_all(b::Box, path; boxes=(b, b, b), suffixes=averagebox_suffixes, kwargs...) = [
-    save_must1d(bi, "$(path)_$(suffix).txt"; kwargs...)
+    save_must1d(bi, "$(path)_$(suffix).txt"; scale=suffix, kwargs...)
     for (bi, suffix) in zip(boxes, suffixes)
 ]
 
@@ -390,7 +392,9 @@ Read a 1D average written by [`save_must1d`](@ref) (`*_z.txt`, `*_tauross.txt`,
 onto the `Box` keys they were written from, i.e. `log10_density` becomes `:d`,
 `tau_ross` becomes `:τ_ross` and so on, undoing the `log10` of the file. All-NaN
 columns (quantities that were not available in the original cube) are dropped.
-Teff, log(g) and the time are taken from the header if present.
+Teff, log(g) and the time are taken from the header if present, and `meta[:scale]` is what
+the averages were taken over (z, tauross or tau500; from the header, for older files from the
+file name).
 """
 function averageBox(path::AbstractString)
     data, header = read_must1d(path)
@@ -411,12 +415,14 @@ function averageBox(path::AbstractString)
         d[key] = reshape(Base.convert(Vector{Float64}, val), 1, 1, :)
     end
 
+    m = something(Base.match(r"scale = (z|tauross|tau500)\b", header), Base.match(r"_(z|tauross|tau500)\.txt$", path), Some(nothing))
     Box(
         zeros(Float64, 1, 1, nz),
         zeros(Float64, 1, 1, nz),
         reshape(Base.convert(Vector{Float64}, z), 1, 1, :),
         d,
-        _averagebox_parameters(header)
+        _averagebox_parameters(header),
+        isnothing(m) ? Dict{Symbol,Any}() : Dict{Symbol,Any}(:scale => String(m[1]))
     )
 end
 
