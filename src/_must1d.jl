@@ -19,8 +19,8 @@ MUST1DColumn(key, name, unit, description; log=false, logaverage=log) = MUST1DCo
 
 const must1d_fixed_columns = MUST1DColumn[
     MUST1DColumn(:z,      "z",                       "cm",       "geometrical depth, increasing downwards"),
-    MUST1DColumn(:τ_ross, "tau_ross",                "1",        "Rosseland optical depth",              logaverage=true),
-    MUST1DColumn(:τ500,   "tau_500",                 "1",        "optical depth at 500 nm",              logaverage=true),
+    MUST1DColumn(:τ_ross, "tauross",                 "1",        "Rosseland optical depth",              logaverage=true),
+    MUST1DColumn(:τ500,   "tau500",                  "1",        "optical depth at 500 nm",              logaverage=true),
     MUST1DColumn(:T,      "T",                       "K",        "gas temperature"),
     MUST1DColumn(:d,      "log10_density",           "g cm-3",   "mass density",                         log=true),
     MUST1DColumn(:Pg,     "log10_gas_pressure",      "dyn cm-2", "gas pressure",                         log=true),
@@ -425,7 +425,7 @@ end
 Read a 1D average written by [`save_must1d`](@ref) (`*_z.txt`, `*_tauross.txt`,
 `*_tau500.txt`) back into a `Box` of size `(1, 1, nz)`. Columns are mapped back
 onto the `Box` keys they were written from, i.e. `log10_density` becomes `:d`,
-`tau_ross` becomes `:τ_ross` and so on, undoing the `log10` of the file. All-NaN
+`tauross` becomes `:τ_ross` and so on, undoing the `log10` of the file. All-NaN
 columns (quantities that were not available in the original cube) are dropped.
 Teff, log(g) and the time are taken from the header if present, and `meta[:scale]` is what
 the averages were taken over (z, tauross or tau500; from the header, for older files from the
