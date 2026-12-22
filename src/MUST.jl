@@ -70,7 +70,7 @@ export ginterpolate, gevaluate, gevaluate!, gresample, Grid
 export plane_statistic
 export height_scale
 
-export save_must1d, save_must1d_all, read_must1d, must1d_columns, averageBox
+export save_must1d, save_must1d_all, read_must1d, must1d_columns, averageBox, read_spectrum_text
 
 export synthesize, spectrum, composition_settings, Teff, flux, M3DISRun, window, TUMULTRun
 

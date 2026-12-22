@@ -282,31 +282,75 @@ end
 """
     save_text(s::Spectrum, path; norm=false, lte=false, info=String[])
 
-Write the flux and the intensity of each μ (if stored) as columns of a text file, with the
-lines of `info`, the composition and Teff/logg (if known) in the header.
+Write the flux and the intensity of each μ (if stored) as columns of a text file, with a header
+in the layout of the averageBox files: `# key = value` lines (name, model, format, teff, logg,
+time, snapshot, mode, atoms, normalized, written), the composition, `# notes = N` (the lines of
+`info`) and `# columns = M` with the column descriptions. Read it with [`read_spectrum_text`](@ref).
 """
 function save_text(s::Spectrum, path; norm=false, lte=false, info=String[])
     μs = has_intensity(s) ? μ_z(s) : Float64[]
+    nlte = get(s.meta, :nlte, false) && !lte
+    version = try string(pkgversion(@__MODULE__)) catch; "unknown" end
+    snapshot = get(s.meta, :snapshots, get(s.meta, :snapshot, "none"))
+
+    names = ["lambda"; "flux"; ["mu=$(round(m, digits=4))" for m in μs]]
+    units = ["Å"; norm ? "1" : "erg/s/cm2/Å"; fill(norm ? "1" : "erg/s/cm2/Å/sr", length(μs))]
+    descriptions = ["wavelength in air"; norm ? "normalized flux" : "flux";
+                    ["$(norm ? "normalized intensity" : "intensity") at μ = $(round(m, digits=4))" for m in μs]]
+
     open(path, "w") do f
-        println(f, "# Spectrum: $(norm ? "Normalized " : "")Flux" * (isempty(μs) ? "" : " & Intensity"))
-        for l in info
-            println(f, "# ", l)
+        _write_must1d_entry(f, "name", s.name)
+        _write_must1d_entry(f, "model", get(s.meta, :model, "unknown"))
+        _write_must1d_entry(f, "format", get(s.meta, :format, "unknown"))
+        _write_must1d_entry(f, "teff", Float64(get(s.meta, :teff, NaN)))
+        _write_must1d_entry(f, "logg", Float64(get(s.meta, :logg, NaN)))
+        _write_must1d_entry(f, "time", Float64(get(s.meta, :time, NaN)))
+        _write_must1d_entry(f, "snapshot", snapshot)
+        _write_must1d_entry(f, "mode", nlte ? "NLTE" : get(s.meta, :nlte, false) ? "LTE (of an NLTE run)" : "LTE")
+        _write_must1d_entry(f, "atoms", nlte ? get(s.meta, :atom, "none") : "none")
+        _write_must1d_entry(f, "normalized", norm)
+        _write_must1d_entry(f, "written", "$(Libc.strftime("%Y-%m-%d %H:%M:%S", time())), MUST.jl $(version)")
+        _write_spectrum_composition(f, s.composition)
+        _write_must1d_notes(f, join(info, "\n"))
+        _write_must1d_entry(f, "columns", length(names))
+        for (i, (n, u, d)) in enumerate(zip(names, units, descriptions))
+            write(f, @sprintf("# %3d  %-16s %-18s %s\n", i, n, u, d))
         end
-        haskey(s.meta, :teff) && println(f, "# Teff = $(round(Int, s.meta[:teff])) K")
-        haskey(s.meta, :logg) && println(f, "# logg = $(round(s.meta[:logg], digits=2))")
-        println(f, "# Composition: $(composition_string(s.composition))")
-        println(f, get(s.meta, :nlte, false) && !lte ? "# NLTE atom: $(get(s.meta, :atom, ""))" : "# LTE")
-        println(f, "# Column 1: Wavelength [Å]")
-        println(f, "# Column 2: $(norm ? "Normalized Flux" : "Flux [erg/s/cm^2/Å]")")
-        isempty(μs) || println(f, "# Columns 3-$(length(μs) + 2): $(norm ? "Normalized intensity" : "Intensity [erg/s/cm^2/Å/sr]")")
-        println(f, "# lambda flux" * join([" mu=$(round(m, digits=4))" for m in μs]))
+
+        widths = [12; fill(14, length(names) - 1)]
+        println(f, join(lpad.(names, widths)))
         F = last(flux(s; norm=norm, lte=lte))
         I = [last(intensity(s, m; norm=norm, lte=lte)) for m in μs]
         for i in eachindex(s.λ)
-            println(f, @sprintf("%10.5f %10.5E", s.λ[i], F[i]) * join([@sprintf(" %10.5E", c[i]) for c in I]))
+            println(f, @sprintf("%12.5f", s.λ[i]) * @sprintf("%14.5E", F[i]) * join([@sprintf("%14.5E", c[i]) for c in I]))
         end
     end
     path
+end
+
+function _write_spectrum_composition(f, composition)
+    elements = Dict{String,Float64}()
+    for (key, value) in composition
+        m = Base.match(r"^\[(\w+)/Fe\]$", String(key))
+        (isnothing(m) || m[1] == "alpha") || (elements[m[1]] = value)
+    end
+    _write_must1d_composition(f, get(composition, Symbol("[Fe/H]"), nothing), get(composition, Symbol("[alpha/Fe]"), nothing), elements)
+end
+
+"""
+    read_spectrum_text(path)
+
+Read a spectrum text file written by [`save_text`](@ref). Returns `(λ, flux, intensity, header,
+composition)`: wavelengths [Å], the flux (normalized if `header["normalized"] == "true"`), a
+`Dict` μ => intensity, all `key = value` entries of the header and the composition
+(`Dict` `"[Fe/H]" => value, ...`).
+"""
+function read_spectrum_text(path)
+    columns, header = read_must1d(path)
+    intensity = Dict(parse(Float64, k[4:end]) => v for (k, v) in columns if startswith(k, "mu="))
+    composition = Dict(String(k) => v for (k, v) in _averagebox_parameters_keys(header).composition)
+    (λ=columns["lambda"], flux=columns["flux"], intensity=intensity, header=averagebox_header_entries(header),
+     composition=composition)
 end
 
 # ============================================================================
