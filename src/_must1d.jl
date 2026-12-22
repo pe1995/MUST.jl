@@ -61,6 +61,7 @@ const must1d_name_map = Dict{Symbol,MUST1DColumn}(
 
 const must1d_ignored_keys = Symbol[:x, :y, :i_patch, :u2, :newscale, :extrapolated]
 const averagebox_suffixes = ("z", "tauross", "tau500")
+const averagebox_scale_names = ("z", "tau_ross", "tau_500")
 const averagebox_scales   = (:z, :τ_ross, :τ500)
 const must1d_suffixes = ("must1d_z", "must1d_tauross", "must1d_tau500")
 
@@ -209,7 +210,7 @@ function _write_must1d_header(f, b::Box, columns, header, information, snapshot,
     p.teff > 0    && push!(info, "$(m)Teff [K] = $(round(p.teff, digits=2))")
     p.logg > -90  && push!(info, "log(g) = $(round(p.logg, digits=3))")
     p.time > -90  && push!(info, "$(m)time [s] = $(p.time)")
-    isnothing(scale) || push!(info, "scale = $(scale)")
+    isnothing(scale) || push!(info, "scale = $(averagebox_scale_name(scale))")
     if !isnothing(snaplist)
         push!(info, "snapshots = sn$(first(snaplist)) - sn$(last(snaplist)) ($(length(snaplist)) averaged)")
     elseif !isnothing(snapshot)
@@ -264,7 +265,7 @@ taken at constant height scale of `b`, which follows from the cube you pass
 - `feh`, `alpha`      : [Fe/H] and [alpha/Fe], for the header
 - `composition`       : [X/Fe] of individual elements, `Dict` or `"Mn_-0.1,Co_0.1"`
 - `snapshot`          : snapshot number, for the header
-- `scale`             : what the averages were taken over ("z", "tauross" or "tau500"), for the header
+- `scale`             : what the averages were taken over ("z", "tau_ross" or "tau_500"), for the header
 """
 function save_must1d(b::Box, f_new;
         only_default=true, header=nothing, information=nothing,
@@ -385,6 +386,14 @@ function _averagebox_parameters(header)
 end
 
 """
+    averagebox_scale_name(scale)
+
+The scale as the column name of the file: "z", "tau_ross" or "tau_500" (also from the
+file name suffixes "tauross", "tau500").
+"""
+averagebox_scale_name(scale) = get(Dict("tauross" => "tau_ross", "tau500" => "tau_500"), String(scale), String(scale))
+
+"""
     averageBox(path)
 
 Read a 1D average written by [`save_must1d`](@ref) (`*_z.txt`, `*_tauross.txt`,
@@ -393,8 +402,8 @@ onto the `Box` keys they were written from, i.e. `log10_density` becomes `:d`,
 `tau_ross` becomes `:τ_ross` and so on, undoing the `log10` of the file. All-NaN
 columns (quantities that were not available in the original cube) are dropped.
 Teff, log(g) and the time are taken from the header if present, and `meta[:scale]` is what
-the averages were taken over (z, tauross or tau500; from the header, for older files from the
-file name).
+the averages were taken over (z, tau_ross or tau_500, as the columns; from the header, for older
+files from the file name).
 """
 function averageBox(path::AbstractString)
     data, header = read_must1d(path)
@@ -415,14 +424,14 @@ function averageBox(path::AbstractString)
         d[key] = reshape(Base.convert(Vector{Float64}, val), 1, 1, :)
     end
 
-    m = something(Base.match(r"scale = (z|tauross|tau500)\b", header), Base.match(r"_(z|tauross|tau500)\.txt$", path), Some(nothing))
+    m = something(Base.match(r"scale = (z|tau_?ross|tau_?500)\b", header), Base.match(r"_(z|tauross|tau500)\.txt$", path), Some(nothing))
     Box(
         zeros(Float64, 1, 1, nz),
         zeros(Float64, 1, 1, nz),
         reshape(Base.convert(Vector{Float64}, z), 1, 1, :),
         d,
         _averagebox_parameters(header),
-        isnothing(m) ? Dict{Symbol,Any}() : Dict{Symbol,Any}(:scale => String(m[1]))
+        isnothing(m) ? Dict{Symbol,Any}() : Dict{Symbol,Any}(:scale => averagebox_scale_name(m[1]))
     )
 end
 
