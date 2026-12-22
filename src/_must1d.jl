@@ -61,7 +61,6 @@ const must1d_name_map = Dict{Symbol,MUST1DColumn}(
 
 const must1d_ignored_keys = Symbol[:x, :y, :i_patch, :u2, :newscale, :extrapolated]
 const averagebox_suffixes = ("z", "tauross", "tau500")
-const averagebox_scale_names = ("z", "tau_ross", "tau_500")
 const averagebox_scales   = (:z, :τ_ross, :τ500)
 const must1d_suffixes = ("must1d_z", "must1d_tauross", "must1d_tau500")
 
@@ -199,48 +198,57 @@ end
 _must1d_snapshot_list(snapshot) = (snapshot isa Union{AbstractArray,AbstractRange,Tuple}) ?
     sort(collect(snapshot)) : nothing
 
-function _write_must1d_header(f, b::Box, columns, header, information, snapshot, feh, alpha, composition, abund, scale=nothing)
+function _write_must1d_header(f, b::Box, columns, header, information, snapshot, feh, alpha, composition, abund,
+                              scale=nothing, source=nothing)
     p = b.parameter
     version = try string(pkgversion(@__MODULE__)) catch; "unknown" end
-
     snaplist = _must1d_snapshot_list(snapshot)
-    m = isnothing(snaplist) ? "" : "mean "
+    snapshots = isnothing(snaplist) ? (isnothing(snapshot) ? "none" : string(snapshot)) : join(snaplist, ",")
+    abund_file = (isnothing(abund) || isempty(strip(string(abund)))) ? "none" : string(abund)
 
-    info = ["cube = $(size(b, 1)) x $(size(b, 2)) x $(size(b, 3))"]
-    p.teff > 0    && push!(info, "$(m)Teff [K] = $(round(p.teff, digits=2))")
-    p.logg > -90  && push!(info, "log(g) = $(round(p.logg, digits=3))")
-    p.time > -90  && push!(info, "$(m)time [s] = $(p.time)")
-    isnothing(scale) || push!(info, "scale = $(averagebox_scale_name(scale))")
-    if !isnothing(snaplist)
-        push!(info, "snapshots = sn$(first(snaplist)) - sn$(last(snaplist)) ($(length(snaplist)) averaged)")
-    elseif !isnothing(snapshot)
-        push!(info, "snapshot = $(snapshot)")
-    end
+    _write_must1d_entry(f, "name", something(header, "unnamed"))
+    _write_must1d_entry(f, "source", something(source, isnothing(snapshot) ? "1D" : "3D"))
+    _write_must1d_entry(f, "scale", isnothing(scale) ? "none" : scale)
+    _write_must1d_entry(f, "cube", "$(size(b, 1))x$(size(b, 2))x$(size(b, 3))")
+    _write_must1d_entry(f, "teff", p.teff > 0 ? round(p.teff, digits=2) : NaN)
+    _write_must1d_entry(f, "logg", p.logg > -90 ? round(p.logg, digits=3) : NaN)
+    _write_must1d_entry(f, "time", p.time > -90 ? p.time : NaN)
+    _write_must1d_entry(f, "snapshots", snapshots)
+    _write_must1d_entry(f, "abund_file", abund_file)
+    _write_must1d_entry(f, "written", "$(Libc.strftime("%Y-%m-%d %H:%M:%S", time())), MUST.jl $(version)")
+    _write_must1d_composition(f, feh, alpha, must1d_composition(composition))
+    _write_must1d_notes(f, information)
 
-    write(f, "# MUST 1D model: $(isnothing(header) ? "unnamed" : header)\n")
-    write(f, "# $(join(info, ", "))\n")
-    isnothing(snaplist) || write(f, "# averaged snapshots: $(join(snaplist, ", "))\n")
-
-    comp = String[]
-    isnothing(feh)   || push!(comp, "[Fe/H] = $(feh)")
-    isnothing(alpha) || push!(comp, "[alpha/Fe] = $(alpha)")
-    cdict = must1d_composition(composition)
-    for (k, v) in sort(collect(cdict), by=first)
-        push!(comp, "[$(k)/Fe] = $(v)")
-    end
-    (!isnothing(composition) && isempty(cdict)) && push!(comp, "default composition")
-    (isnothing(abund) || isempty(strip(string(abund)))) || push!(comp, "abund file = $(abund)")
-    write(f, "# $(isempty(comp) ? "composition unknown" : join(comp, ", "))\n")
-    write(f, "# written $(Libc.strftime("%Y-%m-%d %H:%M:%S", time())) by MUST.jl $(version)\n")
-    if !isnothing(information) && length(strip(information)) > 0
-        for l in split(information, "\n")
-            write(f, "# $(replace(l, r"^\s*\*\s*"=>""))\n")
-        end
-    end
-    write(f, "#\n")
+    _write_must1d_entry(f, "columns", length(columns))
     for (i, c) in enumerate(columns)
         write(f, @sprintf("# %3d  %-24s %-20s %-15s %s\n", i, c.name, c.unit,
                           isnothing(c.key) ? "(derived)" : String(c.key), c.description))
+    end
+end
+
+_write_must1d_entry(f, key, value) = write(f, @sprintf("# %-10s = %s\n", key, value))
+
+# two lines: the names [Fe/H], [alpha/Fe], [X/Fe]... and their values (NaN if unknown)
+function _write_must1d_composition(f, feh, alpha, elements)
+    names = ["[Fe/H]", "[alpha/Fe]"]
+    values = [something(feh, NaN), something(alpha, NaN)]
+    for (element, value) in sort(collect(elements), by=first)
+        push!(names, "[$(element)/Fe]")
+        push!(values, value)
+    end
+    texts = [string(Float64(v)) for v in values]
+    widths = [max(length(n), length(t)) + 2 for (n, t) in zip(names, texts)]
+    write(f, "# composition:" * join(lpad.(names, widths)) * "\n")
+    write(f, "# composition:" * join(lpad.(texts, widths)) * "\n")
+end
+
+# `# notes = N`, then the N lines of free text (warnings, information)
+function _write_must1d_notes(f, information)
+    text = isnothing(information) ? "" : rstrip(string(information))
+    lines = isempty(strip(text)) ? String[] : [replace(l, r"^\s*\*\s*" => "") for l in split(text, "\n")]
+    _write_must1d_entry(f, "notes", length(lines))
+    for l in lines
+        write(f, "# $(l)\n")
     end
 end
 
@@ -265,12 +273,13 @@ taken at constant height scale of `b`, which follows from the cube you pass
 - `feh`, `alpha`      : [Fe/H] and [alpha/Fe], for the header
 - `composition`       : [X/Fe] of individual elements, `Dict` or `"Mn_-0.1,Co_0.1"`
 - `snapshot`          : snapshot number, for the header
-- `scale`             : what the averages were taken over ("z", "tau_ross" or "tau_500"), for the header
+- `scale`             : what the averages were taken over ("z", "tauross" or "tau500"), for the header
+- `source`            : "3D", "1D" or e.g. "emulator", for the header (default: 3D with `snapshot`, else 1D)
 """
 function save_must1d(b::Box, f_new;
         only_default=true, header=nothing, information=nothing,
         recompute_ne_func=nothing, vmic=nothing, snapshot=nothing,
-        feh=nothing, alpha=nothing, composition=nothing, abund=nothing, scale=nothing)
+        feh=nothing, alpha=nothing, composition=nothing, abund=nothing, scale=nothing, source=nothing)
     columns = must1d_columns(b, only_default=only_default)
 
     data = Dict{String,Vector{Float64}}()
@@ -297,7 +306,7 @@ function save_must1d(b::Box, f_new;
     end
 
     open(f_new, "w") do f
-        _write_must1d_header(f, b, columns, header, information, snapshot, feh, alpha, composition, abund, scale)
+        _write_must1d_header(f, b, columns, header, information, snapshot, feh, alpha, composition, abund, scale, source)
 
         for c in columns
             Printf.format(f, Printf.Format("%$(_must1d_field_width(c))s"), c.name)
@@ -370,6 +379,8 @@ _averagebox_header_value(header::AbstractString, pattern::Regex) = begin
 end
 
 function _averagebox_parameters(header)
+    occursin(r"^#\s*name\s+=\s+"m, header) && return _averagebox_parameters_keys(header)
+
     p = AtmosphericParameters()
     teff = _averagebox_header_value(header, r"Teff \[K\] = ([-+0-9.eE]+)")
     logg = _averagebox_header_value(header, r"log\(g\) = ([-+0-9.eE]+)")
@@ -385,13 +396,28 @@ function _averagebox_parameters(header)
     p
 end
 
-"""
-    averagebox_scale_name(scale)
+# the `# key = value` lines of the header
+averagebox_header_entries(header) =
+    Dict(String(m[1]) => String(strip(m[2])) for m in eachmatch(r"^#\s*(\w+)\s+=\s+(.*)$"m, header))
 
-The scale as the column name of the file: "z", "tau_ross" or "tau_500" (also from the
-file name suffixes "tauross", "tau500").
-"""
-averagebox_scale_name(scale) = get(Dict("tauross" => "tau_ross", "tau500" => "tau_500"), String(scale), String(scale))
+function _averagebox_parameters_keys(header)
+    p = AtmosphericParameters()
+    entries = averagebox_header_entries(header)
+    for (field, key) in ((:teff, "teff"), (:logg, "logg"), (:time, "time"))
+        value = tryparse(Float64, get(entries, key, "nan"))
+        (isnothing(value) || isnan(value)) || setfield!(p, field, value)
+    end
+
+    rows = [split(m[1]) for m in eachmatch(r"^#\s*composition:(.*)$"m, header)]
+    if length(rows) == 2
+        for (name, text) in zip(rows...)
+            value = tryparse(Float64, text)
+            (isnothing(value) || isnan(value)) || (p.composition[Symbol(name)] = value)
+        end
+    end
+
+    p
+end
 
 """
     averageBox(path)
@@ -402,8 +428,8 @@ onto the `Box` keys they were written from, i.e. `log10_density` becomes `:d`,
 `tau_ross` becomes `:τ_ross` and so on, undoing the `log10` of the file. All-NaN
 columns (quantities that were not available in the original cube) are dropped.
 Teff, log(g) and the time are taken from the header if present, and `meta[:scale]` is what
-the averages were taken over (z, tau_ross or tau_500, as the columns; from the header, for older
-files from the file name).
+the averages were taken over (z, tauross or tau500; from the header, for older files from the
+file name).
 """
 function averageBox(path::AbstractString)
     data, header = read_must1d(path)
@@ -424,14 +450,14 @@ function averageBox(path::AbstractString)
         d[key] = reshape(Base.convert(Vector{Float64}, val), 1, 1, :)
     end
 
-    m = something(Base.match(r"scale = (z|tau_?ross|tau_?500)\b", header), Base.match(r"_(z|tauross|tau500)\.txt$", path), Some(nothing))
+    m = something(Base.match(r"scale\s+=\s+(z|tau_?ross|tau_?500)\b", header), Base.match(r"_(z|tauross|tau500)\.txt$", path), Some(nothing))
     Box(
         zeros(Float64, 1, 1, nz),
         zeros(Float64, 1, 1, nz),
         reshape(Base.convert(Vector{Float64}, z), 1, 1, :),
         d,
         _averagebox_parameters(header),
-        isnothing(m) ? Dict{Symbol,Any}() : Dict{Symbol,Any}(:scale => averagebox_scale_name(m[1]))
+        isnothing(m) ? Dict{Symbol,Any}() : Dict{Symbol,Any}(:scale => replace(m[1], "_" => ""))
     )
 end
 
